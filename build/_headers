@@ -2,6 +2,6 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(self), microphone=(), geolocation=()
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-6lccnxmTFNiqY7iI9xRvSxFrd/sIjXe+qIY1XjFXNOs='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://puionkverzfmnlveqxcr.supabase.co; img-src 'self' blob: data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-Ya6YZpXis+2gNbW5yFohazZNeIV9BDXe6K+UzEmL3dg='; style-src 'self' 'unsafe-inline'; connect-src 'self' https://puionkverzfmnlveqxcr.supabase.co; img-src 'self' blob: data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'
 /service-worker.js
   Cache-Control: no-cache
