@@ -9,7 +9,7 @@ function queue(){
 function remember(){prior={...st}}
 function undo(){if(prior){st=prior;prior=null;touch()}}
 import type {Group,Quiz} from '../model'
-import {forms,profile,counts,assignments,valid,markMissing} from './register.js'
+import {forms,profile,counts,assignments,valid,markMissing,officialSources} from './register.js'
 import {stats} from '../core.js'
 import Printer from 'lucide-svelte/icons/printer'
 import Check from 'lucide-svelte/icons/check'
@@ -105,18 +105,26 @@ function display(f:any,v:string){return f.choices.find(a=>a[0]===v)?.[1]||opt(v)
 <button class="soft" on:click={()=>open('SF1')}>{t('Next · learner details','Susunod · impormasyon ng mag-aaral')}</button></section>
 {:else if title}
 <div class="paperhead">
-<small>{t('PREPARATION ONLY · NOT FOR OFFICIAL SUBMISSION','GABAY LAMANG · HINDI OPISYAL NA FORM')}</small>
+<small>{t('UNOFFICIAL KLASEKO WORKSHEET · NOT FOR DEPED SUBMISSION','HINDI OPISYAL NA WORKSHEET NG KLASEKO · HUWAG IPASA SA DEPED')}</small>
 <h2>{title[0]} · {t(title[1],title[2])}</h2>
+<div class="sourcePrint">{t('Verify the current official template in DepEd LIS. This worksheet is not an official form. Policy references: DepEd Order No. 006, s. 2025; DO No. 058, s. 2017; DO No. 011, s. 2018.','Beripikahin sa DepEd LIS ang kasalukuyang opisyal na template. Hindi ito opisyal na form. Mga sanggunian: DepEd Order No. 006, s. 2025; DO No. 058, s. 2017; DO No. 011, s. 2018.')}</div>
+<a class="sourceLink screen" href={officialSources[0].url} target="_blank" rel="noreferrer">{t('Open official DepEd LIS templates and records','Buksan ang mga opisyal na template at rekord sa DepEd LIS')}</a>
 <b>{opt(st.school)} · {opt(st.schoolId)} · {opt(st.year)}</b>
 <div>{[st.region,st.division,st.district].filter(Boolean).join(' / ')}</div>
 <div>{[st.grade,st.section,st.track,st.adviser,st.head].filter(Boolean).join(' · ')}</div>
 {#if !st.school||!st.year||!st.adviser}<button class="soft screen" on:click={()=>open('profile')}>{t('Complete class profile','Kumpletuhin ang profile')}</button>{/if}
 </div>
 {/if}
-<p class="privacy screen">{demo?t('Temporary demo. ','Pansamantalang demo. '):t('Local draft. ','Lokal na draft. ')}{t('Use fictional data during the pilot. For official transactions, use','Sample data lang muna. Para sa opisyal na transaksiyon, gamitin ang')} <a href="https://support.lis.deped.gov.ph/support/" target="_blank" rel="noreferrer">DepEd LIS</a>.</p>
+<p class="privacy screen">{demo?t('Temporary demo. ','Pansamantalang demo. '):t('Local draft. ','Lokal na draft. ')}{t('Use fictional data during the pilot. For official transactions, use','Sample data lang muna. Para sa opisyal na transaksiyon, gamitin ang')} <a href={officialSources[0].url} target="_blank" rel="noreferrer">DepEd LIS</a>.</p>
 {#if !id}
 <div class="tools"><input aria-label={t('Find a worksheet','Hanapin ang form')} placeholder={t('Search SF2, grades, books…','Hanapin ang SF2, marka, libro…')} bind:value={search}/>
 <select aria-label={t('Category','Kategorya')} bind:value={filter}><option value="all">{t('All','Lahat')} · {forms.length}</option><option value="core">SF1–SF10</option><option value="requests">{t('Requests & incident','Mga request at insidente')}</option></select></div>
+<section class="sourceNotice">
+<h2>{t('Official DepEd K–12 references','Opisyal na sanggunian ng DepEd K–12')}</h2>
+<p>{t('These are local worksheets, not current official templates. DepEd Order No. 006, s. 2025 lists the Learning Outcome Assessment Record, Class Record, Test Result and Analysis, Report on Remedial and Intervention Program, and Individualized Learning Plan as standard school forms for all teachers; it also assigns ancillary forms by role. Check DepEd LIS for current files and instructions before printing or submitting.','Mga lokal na worksheet ito, hindi kasalukuyang opisyal na template. Itinatakda ng DepEd Order No. 006, s. 2025 ang Learning Outcome Assessment Record, Class Record, Test Result and Analysis, Report on Remedial and Intervention Program, at Individualized Learning Plan bilang mga standard school form para sa lahat ng guro; itinatalaga rin nito ang mga karagdagang form ayon sa tungkulin. Tingnan ang DepEd LIS para sa pinakabagong files at tagubilin bago mag-print o magsumite.')}</p>
+<div class="sourceLinks">{#each officialSources as source}<a href={source.url} target="_blank" rel="noreferrer">{source.label}</a>{/each}</div>
+</section>
+{#if filter==='requests'}<p class="sourceNotice">{t('Incident and LIS-support entries below are local helper worksheets; they are not official DepEd templates. Complete official LIS requests in the DepEd portal.','Mga lokal na worksheet lamang ang tala ng insidente at tulong sa LIS sa ibaba; hindi ito opisyal na template ng DepEd. Gawin ang opisyal na LIS request sa DepEd portal.')}</p>{/if}
 <div class="catalog">{#each optionList as f}<button on:click={()=>open(f[0])}><span>{f[0]}</span>{t(f[1],f[2])}</button>{:else}<p>{t('No matches.','Walang tugma.')}</p>{/each}</div>
 {:else if title}
 <section class="editor">
@@ -188,6 +196,7 @@ function display(f:any,v:string){return f.choices.find(a=>a[0]===v)?.[1]||opt(v)
 </div>
 <style>
 .forms{padding-bottom:28px}.bar,.tools,.marksrow,.total{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.bar{position:sticky;top:0;background:#faf8f3;z-index:2;padding:10px 0;justify-content:space-between}.intro{margin-top:12px;background:#063f42;color:white;padding:26px;border-radius:20px}.intro p,.intro small{color:#e1f1ed}.catalog,.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:12px;min-width:0}.catalog button{justify-content:flex-start;text-align:left;border:1px solid #dbe5e1;background:white;padding:18px 14px;min-height:80px}.catalog button:hover{border-color:#063f42;background:#e1f1ed}.catalog span,.total span{border-radius:10px;background:#e1f1ed;color:#063f42;font-weight:750;padding:9px;min-width:58px;text-align:center}
+.sourceNotice{margin:16px 0;padding:16px;border:1px solid #dbe5e1;border-radius:14px;background:#fff}.sourceNotice h2{margin-top:0}.sourceLinks{display:flex;flex-wrap:wrap;gap:10px 18px}.sourceLinks a,.sourceLink{color:#063f42;text-decoration:underline;font-weight:650}.sourcePrint{margin:6px 0;font-size:9pt}.sourceLink{display:block;margin:6px 0}
 .tools{margin-bottom:16px}.tools>*{flex:1;min-width:min(175px,100%)}.tools select{max-width:100%}article{border-top:1px solid #dce7e3;padding:12px 0;margin:0}.marksrow button{background:#edf3f2;padding:9px 13px}.marksrow button.marked{background:#063f42;color:white}.marksrow button.marked:before{content:'✓'}.paperhead{padding:18px 0;line-height:1.8;overflow-wrap:anywhere}.paperhead small{letter-spacing:1px;color:#8a4614;font-weight:bold}.privacy{font-size:14px}a{text-decoration:underline}input[aria-invalid=true]{border:2px solid #ac481e}
 @media(max-width:600px){.bar button{padding:7px 10px;font-size:13px}.intro{padding:18px}.marksrow{display:grid;grid-template-columns:1fr 1fr}.marksrow button{padding:7px}.bar{position:static}}
 @media print{.screen,.marksrow{display:none!important}.fields{display:flex;flex-wrap:wrap;gap:10px}.paperhead{padding:0}.forms{font-size:10pt}article{padding:6px 0}.tools input,.tools select{padding:0;border:none;appearance:none;min-height:0}.tools{break-inside:avoid}.print{display:block}}

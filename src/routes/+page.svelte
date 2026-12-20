@@ -1,4 +1,5 @@
 <script lang="ts">
+import {createClient} from '@supabase/supabase-js'
 import RosterUpload from '$lib/RosterUpload.svelte'
 import Welcome from '$lib/Welcome.svelte'
 import AnswerPad from '$lib/AnswerPad.svelte'
@@ -32,7 +33,7 @@ onMount(()=>{
  window.addEventListener('focus',refresh)
  return ()=>{clearInterval(timer);window.removeEventListener('focus',refresh)}
 })
-import {forms as registry} from '$lib/forms/register.js'
+import {forms as registry,officialSources} from '$lib/forms/register.js'
 import Forms from '$lib/forms/Forms.svelte'
 import Sheet from '$lib/Sheet.svelte'
 import {stamp} from '$lib/grid.js'
@@ -198,7 +199,7 @@ async function saveTool(g:Group){
  const next={...d,classes:d.classes.map(x=>x.id===g.id?g:x)}
  if(!demo){const v=await seal(next,key,pack.salt);if(session!==epoch)return false;await transact(db,pack,v);pack=v}
  if(session!==epoch)return false
- d=next;return true
+ d=next;queueCloudSync(next);return true
 }
 async function rollover(){
  if(!c||!/^\d{4}-\d{4}$/.test(schoolYear)||+schoolYear.slice(-4)!==+schoolYear.slice(0,4)+1||!newClass.trim()||d.classes.some(g=>g.forms?.year===schoolYear&&g.name===newClass.trim())){error=t('Use a unique class and consecutive years, e.g. 2026-2027.','Gumamit ng bagong klase at magkasunod na taon, gaya ng 2026-2027.');return}
@@ -248,13 +249,15 @@ async function saveForms(values:Record<string,string>){
  pack=encrypted
  }
  if(token!==epoch)return false
- d=next
+ d=next;queueCloudSync(next)
  return true
 }
 function leaveForms(){if(page==='quiz'&&demo&&(quizkey||items.length||name)&&!confirm(t('Leave this practice exam? Unsaved work will be lost.','Iwan ang pagsusulit? Mawawala ang hindi pa na-save.')))return false;if(page==='quiz'&&saveState==='failed'&&!confirm(t('Draft not saved. Leave anyway?','Hindi na-save. Umalis pa rin?')))return false;return !dirtyForms||confirm(t('Discard unsaved worksheet changes?','Iwan ang hindi pa nai-save na tala?'))}
 let fil=false,page='home',d:Store=samples(),demo=true,ready=false,db:any,pack:any,key:any,offline=false
 let selected='0',cid='0',name='',list='',answer='',index=0,mapping='',target=75,quizkey='',edit=false,parent='',draft='',pw='',again='',error='',busy=false,photo=false,canvas:HTMLCanvasElement,rest:File|undefined
 let timer:any,epoch=0,term='',msg='',email='',secret='',cloud:any,account='',remote=''
+let cloudData:Store|null=null,cloudVersion=0,cloudLoaded=false,cloudConflict=false,cloudChoice='',cloudSyncState='off',authReady=false,passwordRecovery=false
+let pendingCloudData:Store|null=null,cloudSyncTimer:any,cloudSyncBusy=false,loadedAccount=''
 const cloudURL=import.meta.env.VITE_SUPABASE_URL,cloudKey=import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
 $: t=fil?(a:string,b:string)=>b:(a:string,b:string)=>a
 $: nav=[[LayoutDashboard,t('Home','Home'),'home'],[UsersRound,t('Classes','Klase'),'classes'],[Files,t('Exams','Exam'),'quizzes'],[ScanLine,t('Check','Suri'),'scan'],[ChartNoAxesColumn,t('Reports','Ulat'),'reports']] as const
@@ -274,7 +277,7 @@ function go(p:string){
  if(p==='classes')classSearch=''
  tick().then(()=>document.getElementById('content')?.focus({preventScroll:true}))
  profile=false;undoQuiz=undefined;if(p==='home'&&!d.classes.some(g=>g.id===cid))cid=d.classes[0]?.id||'';qrStatus=scanMsg='';if(p!=='check'&&p!=='detail')liveActive=false;if(p!=='quiz')sourceText='';if(p==='more'||p==='years'){if(!d.classes.some(x=>x.id===cid))cid=d.classes[0]?.id||''}if(p==='classes')yearFilter='';dirtyForms=false;error=msg=term='';page=p;individual=-1;photo=verified=missingOnly=false;rawScan='';flags=[];queue=[];focusItem=0;if(p!=='quiz'){items=[];bankQuery=''};answer='';pw=again='';rest=undefined;epoch++;window.scrollTo(0,0)}
-function lock(){teacher=school=year='';savedDraft=null;saveState='';revision++;clearTimeout(draftTimer);sourceText=schoolYear=newClass=yearFilter='';liveActive=false;clearTimeout(timer);key=null;account='';cloud?.auth.signOut({scope:'local'});demo=true;d=samples();name=list=quizkey=draft=mapping=email=secret='';remote='';go('unlock')}
+function lock(){teacher=school=year='';savedDraft=null;saveState='';revision++;clearTimeout(draftTimer);sourceText=schoolYear=newClass=yearFilter='';liveActive=false;clearTimeout(timer);key=null;demo=true;d=samples();name=list=quizkey=draft=mapping=secret='';remote='';go('unlock')}
 function idle(){if(key){clearTimeout(timer);timer=setTimeout(lock,600000)}}
 onMount(()=>{
  try{if(localStorage.getItem('tsekna.lang')==='fil')language()}catch{}
@@ -285,31 +288,75 @@ onMount(()=>{
  notice();reg.addEventListener('updatefound',()=>reg.installing?.addEventListener('statechange',notice))
  reg.update().catch(()=>{})
  })
- openDB().then(async v=>{db=v;pack=await transact(db,undefined,undefined);if(pack&&page==='home')lock();else if(!pack&&page==='home'){try{if(!localStorage.getItem('tk.seen'))go('welcome')}catch{go('welcome')}}}).catch(()=>db=null).finally(()=>ready=true)
- if(cloudURL&&cloudKey)import('@supabase/supabase-js').then(({createClient})=>{
- cloud=createClient(cloudURL,cloudKey,{auth:{persistSession:false,detectSessionInUrl:false}})
- })
- return ()=>clearTimeout(timer)
+ openDB().then(async v=>{db=v;pack=await transact(db,undefined,undefined);reconcileCloudState();if(pack&&page==='home')lock();else if(!pack&&page==='home'){try{if(!localStorage.getItem('tk.seen'))go('welcome')}catch{go('welcome')}}}).catch(()=>db=null).finally(()=>ready=true)
+ let authSubscription:any
+ if(cloudURL&&cloudKey){
+  cloud=createClient(cloudURL,cloudKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}})
+  const {data}=cloud.auth.onAuthStateChange((event:any,session:any)=>{
+   if(event==='PASSWORD_RECOVERY'){passwordRecovery=true;authReady=true;return}
+   if(event==='SIGNED_OUT'){clearTimeout(cloudSyncTimer);pendingCloudData=null;account=email='';loadedAccount='';cloudData=null;cloudVersion=0;cloudLoaded=false;cloudConflict=false;cloudSyncState='off';authReady=true;return}
+   if(session){
+    account=session.user.id;email=session.user.email||email;authReady=true
+    if(event==='SIGNED_IN')setTimeout(()=>void initializeCloudSession(session.user),0)
+   }else if(event==='INITIAL_SESSION')authReady=true
+  })
+  authSubscription=data.subscription
+  cloud.auth.getSession().then(({data:state,error:sessionError}:any)=>{
+   authReady=true
+   if(sessionError){cloudSyncState='error';msg=t('Could not restore the account session. Sign in again.','Hindi maibalik ang account session. Mag-sign in muli.');return}
+   if(state.session)void initializeCloudSession(state.session.user)
+  }).catch(()=>{
+   authReady=true;cloudSyncState='error';msg=t('Could not check the account session. Sign in again.','Hindi masuri ang account session. Mag-sign in muli.')
+  })
+ }else authReady=true
+ return ()=>{clearTimeout(timer);clearTimeout(cloudSyncTimer);authSubscription?.unsubscribe()}
 })
 async function run(fn:()=>Promise<any>){if(busy)return;busy=true;error=msg='';try{await fn()}catch{error=t('Could not complete this action. Check your entries, passphrase and available storage.','Hindi natuloy. Suriin ang mga sagot, passphrase at storage.')}finally{busy=false}}
 async function unlock(restore=false){
  if(!db||pw.length<12)throw Error()
  const prev=pack,token=epoch
  if(restore&&(!rest||rest.size>20000000))throw Error();const next=restore?JSON.parse(await rest!.text()):pack
- let data:Store,k:any,record=next
- if(next){try{const opened=await unseal(next,pw);data=validate(opened.data);k=opened.key}catch{error=t('Wrong passphrase or invalid backup. Saved data unchanged.','Maling passphrase o sirang backup. Hindi nabago ang record.');return}}
- else{if(pw!==again){error=t('Passphrases must match.','Hindi magkatugma ang passphrase.');return};const salt=b64(rand(16));k=await derive(pw,salt);data=blank();record=await seal(data,k,salt)}
+ if(cloudConflict&&!cloudChoice){error=t('Choose whether to use the cloud or this device before unlocking.','Piliin muna kung cloud o device ang gagamitin.');return}
+ const useCloud=!!cloudData&&((!restore&&!prev)||(cloudConflict&&cloudChoice==='cloud'))
+ let data:Store,k:any,record:any
+ const source=restore?next:prev
+ if(source){
+  try{const opened=await unseal(source,pw);data=validate(opened.data);k=opened.key;record=source}
+  catch{error=t('Wrong passphrase or invalid backup. Saved data unchanged.','Maling passphrase o sirang backup. Hindi nabago ang record.');return}
+ }else{
+  if(pw!==again){error=t('Passphrases must match.','Hindi magkatugma ang passphrase.');return}
+  const salt=b64(rand(16));k=await derive(pw,salt);data=blank();record=await seal(data,k,salt)
+ }
+ if(useCloud){
+  if(!cloudData){error=t('No cloud record is available to restore.','Walang cloud record na maibabalik.');return}
+  data=structuredClone(cloudData);record=await seal(data,k,record.salt)
+ }else if(!source&&cloudData&&!restore){
+  data=structuredClone(cloudData);record=await seal(data,k,record.salt)
+ }
  if(token!==epoch)return
- if(restore&&prev&&!confirm(t('Replace all local records with this backup?','Palitan ang lahat ng lokal na record?')))return
- if(restore&&prev)download('KlaseKo-before-restore.klaseko',JSON.stringify(prev));if(restore||!prev)await transact(db,prev,record)
+ if(restore&&prev&&!cloudData&&!confirm(t('Replace all local records with this backup?','Palitan ang lahat ng lokal na record?')))return
+ if(restore&&cloudData&&useCloud&&!confirm(t('Use the cloud version instead of this backup? The backup will not be restored.','Gamitin ang cloud version sa halip na backup? Hindi ibabalik ang backup.')))return
+ if(restore&&cloudData&&!useCloud&&!confirm(t('This backup will become the local version and replace cloud records on sync. Continue?','Ito ang magiging lokal na version at papalit sa cloud record kapag nag-sync. Magpatuloy?')))return
+ if((restore||useCloud)&&prev)download(restore?'KlaseKo-before-restore.klaseko':'KlaseKo-before-cloud-restore.klaseko',JSON.stringify(prev))
+ if(restore||!prev||useCloud)await transact(db,prev,record)
  pack=record;if(token!==epoch)return
- key=k;d=data;cid='';demo=false;idle();go('home');void readDraft()
+ key=k;d=data;cid='';demo=false
+ if(account&&cloudData&&!useCloud&&!restore&&JSON.stringify(data)!==JSON.stringify(cloudData)){cloudConflict=true;if(cloudChoice!=='local')cloudChoice='';cloudSyncState='conflict'}
+ idle();go('home');void readDraft()
+ if(account&&cloudData){
+  if(useCloud||!prev&&!restore){cloudConflict=false;pendingCloudData=null;if(!rememberCloudVersion(cloudVersion)){cloudSyncState='error';msg=t('Workspace opened, but the browser could not save the cloud sync marker.','Nabuksan ang workspace pero hindi na-save ng browser ang cloud sync marker.')}else cloudSyncState='synced'}
+  else if(cloudConflict&&cloudChoice==='local'||restore){cloudConflict=false;queueCloudSync(d)}
+  else if(cloudConflict)msg=t('Local and cloud records differ. Resolve this in Settings before syncing.','Magkaiba ang local at cloud record. Lutasin ito sa Settings bago mag-sync.')
+ }else if(account&&cloudLoaded&&!cloudData){
+  if(cloudConflict&&cloudChoice==='local')cloudConflict=false
+  if(!cloudConflict)queueCloudSync(d)
+ }
 }
 async function commit(next:Store,p:string){
  const token=epoch
  if(!demo){const v=await seal(next,key,pack.salt);if(token!==epoch)return;try{await transact(db,pack,v)}catch{error=t('Save failed. Check free storage or reload changes from another tab.','Hindi na-save. Tingnan ang storage o i-reload ang binago sa ibang tab.');return}pack=v}
  if(token!==epoch)return
- d=next;go(p);if(!demo)msg=t('Saved on this device','Na-save sa device')
+ d=next;go(p);if(!demo){msg=t('Saved on this device','Na-save sa device');queueCloudSync(next)}
 }
 function roster(g?:Group){
  teacher=g?.forms?.adviser??displayName;school=g?.forms?.school??activeClass?.forms?.school??'';year=g?.forms?.year??activeClass?.forms?.year??''
@@ -391,14 +438,158 @@ function report(xlsx=false){
 function confirmDelete(){return confirm(t('Permanently delete this and all related scores?','Burahin ito at lahat ng kaugnay na iskor?'))}
 async function auth(create:boolean){
  const token=epoch
- if(!cloud||demo||secret.length<12||!email.includes('@'))throw Error()
+ if(!cloud||secret.length<12||!email.includes('@'))throw Error()
  const credentials={email:email.trim(),password:secret}
  const res=create?await cloud.auth.signUp({...credentials,options:{emailRedirectTo:location.origin}}):await cloud.auth.signInWithPassword(credentials)
  secret=''
- if(token!==epoch){await cloud.auth.signOut({scope:'local'});return}
+ if(token!==epoch)return
  if(res.error){error=t('Sign-in failed. Check the email, password or email confirmation.','Hindi nakapasok. Suriin ang email, password o kumpirmasyon.');return}
- if(res.data.session){account=res.data.user.id;msg=t('Signed in. Choose upload or download.','Naka-sign in. Pumili ng upload o download.')}
+ if(res.data.session){account=res.data.user.id;await initializeCloudSession(res.data.user);msg=t('Signed in. Cloud record status is shown below.','Naka-sign in. Makikita sa ibaba ang status ng cloud record.')}
  else msg=t('Confirm your email, then return here and sign in.','Kumpirmahin ang email, bumalik dito at mag-sign in.')
+}
+async function initializeCloudSession(user:any){
+ if(!user?.id||!cloud)return
+ account=user.id;email=user.email||email
+ if(loadedAccount===account&&cloudLoaded)return
+ if(loadedAccount!==account){cloudData=null;cloudVersion=0;cloudConflict=false;cloudChoice='';pendingCloudData=null}
+ loadedAccount=account;cloudLoaded=false
+ await loadCloudRecord()
+}
+function cloudVersionKey(){return 'tk.cloud.version.'+account}
+function reconcileCloudState(){
+ if(!cloud||!account||!cloudLoaded)return
+ if(cloudData&&pack){
+  if(!demo&&key&&JSON.stringify(d)!==JSON.stringify(cloudData)){
+   cloudConflict=true;cloudChoice='';cloudSyncState='conflict';return
+  }
+  if(pendingCloudData){
+   if(JSON.stringify(pendingCloudData)===JSON.stringify(cloudData)){
+    pendingCloudData=null;cloudConflict=false;cloudSyncState='synced'
+    if(!rememberCloudVersion(cloudVersion)){cloudSyncState='error';msg=t('Cloud records match, but the browser could not save the sync marker.','Magkatugma ang cloud record pero hindi na-save ng browser ang sync marker.')}
+   }else{cloudConflict=true;cloudChoice='';cloudSyncState='conflict'}
+   return
+  }
+  const savedVersion=readCloudVersion()
+  if(savedVersion===null){cloudSyncState='error';msg=t('Browser storage is unavailable; cloud conflict status cannot be checked.','Hindi available ang browser storage kaya hindi masuri ang conflict.');return}
+  if(savedVersion===cloudVersion){cloudConflict=false;cloudSyncState='synced'}
+  else{cloudConflict=true;cloudChoice='';cloudSyncState='conflict'}
+ }else if(!cloudData&&pack){
+  const savedVersion=readCloudVersion()
+  if(savedVersion===null){cloudSyncState='error';msg=t('Browser storage is unavailable; cloud conflict status cannot be checked.','Hindi available ang browser storage kaya hindi masuri ang conflict.');return}
+  if(savedVersion>0){cloudConflict=true;cloudChoice='';cloudSyncState='conflict'}
+  else if(!demo)queueCloudSync(d)
+ }
+}
+function readCloudVersion(){
+ try{return Number(localStorage.getItem(cloudVersionKey())||0)}
+ catch{return null}
+}
+function rememberCloudVersion(version:number){
+ try{localStorage.setItem(cloudVersionKey(),String(version));return true}
+ catch{return false}
+}
+async function loadCloudRecord(){
+ if(!cloud||!account)return
+ const owner=account
+ cloudSyncState='loading'
+ const result=await cloud.from('teacher_records').select('payload,version').eq('owner',owner).maybeSingle()
+ if(owner!==account)return
+ if(result.error){cloudSyncState='error';cloudLoaded=false;msg=t('Could not load cloud records. Check your connection and account settings.','Hindi ma-load ang cloud record. Suriin ang koneksyon at account settings.');return}
+ cloudLoaded=true
+ if(!result.data){cloudData=null;cloudVersion=0;cloudConflict=false;cloudSyncState='ready';reconcileCloudState();return}
+ const remoteVersion=Number(result.data.version)
+ if(!Number.isSafeInteger(remoteVersion)||remoteVersion<1){cloudSyncState='error';cloudLoaded=false;msg=t('The cloud record version is invalid. No data was changed.','Hindi wasto ang bersyon ng cloud record. Walang binagong data.');return}
+ try{cloudData=validate(result.data.payload)}catch{cloudSyncState='error';cloudLoaded=false;msg=t('The cloud record is invalid. No data was changed.','Hindi wasto ang cloud record. Walang binagong data.');return}
+ cloudVersion=remoteVersion
+ if(!pack){cloudConflict=false;cloudSyncState='cloud-ready';return}
+ reconcileCloudState()
+}
+function queueCloudSync(snapshot:Store){
+ if(!cloud||!account||demo)return
+ pendingCloudData=structuredClone(snapshot);clearTimeout(cloudSyncTimer)
+ if(!cloudLoaded){cloudSyncState='waiting';return}
+ if(cloudConflict){cloudSyncState='conflict';return}
+ cloudSyncState='pending'
+ cloudSyncTimer=setTimeout(()=>void flushCloudSync(),700)
+}
+async function flushCloudSync(){
+ if(!cloud||!account||demo||!cloudLoaded||cloudConflict||cloudSyncBusy||!pendingCloudData)return
+ const owner=account
+ cloudSyncBusy=true
+ const snapshot=pendingCloudData
+ pendingCloudData=null
+ cloudSyncState='syncing'
+ let syncSucceeded=false
+ try{
+  const result=await cloud.rpc('save_teacher_records',{p_payload:snapshot,p_expected_version:cloudVersion})
+  if(owner!==account)return
+  if(result.error)throw result.error
+  const saved=Array.isArray(result.data)?result.data[0]:result.data
+  if(!saved||saved.saved!==true||!Number.isSafeInteger(Number(saved.version))){
+   pendingCloudData=snapshot;cloudConflict=true;cloudSyncState='conflict'
+   await loadCloudRecord()
+   if(!cloudLoaded){
+    cloudConflict=false;cloudSyncState='error'
+    msg=t('Could not reload cloud records after a sync conflict. Retry the cloud status check.','Hindi ma-reload ang cloud record matapos ang conflict. Suriin muli ang status ng cloud.')
+   }else if(cloudData&&JSON.stringify(snapshot)===JSON.stringify(cloudData)){
+    pendingCloudData=null;cloudConflict=false;cloudSyncState='synced';syncSucceeded=true
+    msg=t('Cloud sync was confirmed after reconnecting.','Nakumpirma ang cloud sync matapos kumonekta muli.')
+   }else{
+    cloudConflict=true;cloudSyncState='conflict'
+    msg=t('Cloud records changed on another device. Choose which version to keep before syncing.','Nagbago ang cloud record sa ibang device. Piliin muna kung aling bersyon ang pananatilihin.')
+   }
+   return
+  }
+  cloudVersion=Number(saved.version);cloudData=snapshot;cloudConflict=false;cloudSyncState='synced'
+  if(!rememberCloudVersion(cloudVersion)){cloudSyncState='error';msg=t('Cloud sync completed, but this browser could not save the sync marker. A conflict check will be required next time.','Na-sync sa cloud pero hindi na-save ng browser ang marker. Kailangang suriin ang conflict sa susunod.');return}
+  syncSucceeded=true
+ }catch{
+  pendingCloudData=snapshot;cloudSyncState='error'
+  msg=t('Saved on this device, but cloud sync failed. Retry from Settings when online.','Na-save sa device pero pumalya ang cloud sync. Subukang muli sa Settings kapag online.')
+ }finally{
+  cloudSyncBusy=false
+  if(syncSucceeded&&pendingCloudData&&!cloudConflict){cloudSyncState='pending';clearTimeout(cloudSyncTimer);cloudSyncTimer=setTimeout(()=>void flushCloudSync(),0)}
+ }
+}
+async function syncNow(){
+ if(!cloud||!account)return
+ if(!cloudLoaded)await loadCloudRecord()
+ if(!cloudLoaded||cloudConflict)return
+ if(!pendingCloudData)queueCloudSync(d)
+ await flushCloudSync()
+}
+async function resolveCloudConflict(choice:'cloud'|'local'){
+ if(!cloudConflict)return
+ if(!confirm(choice==='cloud'?t('Replace local records with the cloud version? A local backup will be downloaded first.','Palitan ang lokal na record ng cloud version? Magda-download muna ng backup.'):t('Replace the cloud copy with records from this device?','Palitan ang cloud copy ng mga record mula sa device na ito?')))return
+ cloudChoice=choice
+ if(!key||!pack||demo){msg=t('Unlock your workspace to apply this choice.','Buksan ang workspace para mailapat ang piniling bersyon.');return}
+ if(choice==='cloud'){
+  if(!cloudData){error=t('There is no cloud copy to restore.','Walang cloud copy na maibabalik.');return}
+  download('KlaseKo-before-cloud-restore.klaseko',JSON.stringify(pack))
+  const next=structuredClone(cloudData),encrypted=await seal(next,key,pack.salt)
+  await transact(db,pack,encrypted);pack=encrypted;d=next
+  cloudConflict=false;pendingCloudData=null;cloudSyncState='synced'
+  if(!rememberCloudVersion(cloudVersion)){cloudSyncState='error';msg=t('Cloud data was restored, but the browser could not save its sync marker.','Naibalik ang cloud data pero hindi na-save ng browser ang sync marker.');return}
+  msg=t('Cloud version restored. A local backup was downloaded first.','Naibalik ang cloud version matapos mag-download ng lokal na backup.')
+ }else{
+  cloudConflict=false;cloudSyncState='pending';queueCloudSync(d)
+  msg=t('This device is selected. Its records will replace the cloud copy after sync.','Pinili ang device na ito. Papalitan ng mga tala nito ang cloud copy kapag nag-sync.')
+ }
+}
+async function requestPasswordReset(){
+ if(!cloud||!email.includes('@')){error=t('Enter your account email first.','Ilagay muna ang email ng account.');return}
+ const result=await cloud.auth.resetPasswordForEmail(email.trim(),{redirectTo:location.origin})
+ if(result.error){error=t('Could not send the password reset email. Check the email and try again.','Hindi maipadala ang reset email. Suriin ang email at subukan muli.');return}
+ msg=t('Password reset email sent. Follow its link, then return here to choose a new password.','Naipadala ang reset email. Sundan ang link at bumalik dito para magtakda ng bagong password.')
+}
+async function updateRecoveredPassword(){
+ if(!cloud||secret.length<12){error=t('Use a password with at least 12 characters.','Gumamit ng password na hindi bababa sa 12 character.');return}
+ const result=await cloud.auth.updateUser({password:secret})
+ secret=''
+ if(result.error){error=t('Could not update the account password. Try the reset link again.','Hindi ma-update ang password ng account. Subukan muli ang reset link.');return}
+ passwordRecovery=false
+ if(result.data.user)await initializeCloudSession(result.data.user)
+ msg=t('Account password updated. Your local workspace passphrase is separate.','Na-update ang account password. Iba rito ang local workspace passphrase.')
 }
 async function sync(upload:boolean){
  if(!cloud||!account||demo)throw Error()
@@ -434,7 +625,7 @@ async function sync(upload:boolean){
 <main id="content" tabindex="-1">
 {#if ['analysis','record','worksheet','exam','plan'].includes(page)}<div class="printSignature"><img src="/kk-print.svg" alt="KlaseKo"/></div>{/if}
 {#if ready&&!['welcome','unlock','restore'].includes(page)}
-<div class="statebar screen"><span role="status">{demo?t('Practice mode · Temporary data','Demo · Pansamantala lang'):dirtyForms?t('Unsaved changes','Hindi pa na-save'):t('Private · Local records','Pribado · Lokal na tala')}</span>
+<div class="statebar screen"><span role="status">{demo?t('Practice mode · Temporary data','Demo · Pansamantala lang'):dirtyForms?t('Unsaved changes','Hindi pa na-save'):account?t('Private · Account sync','Pribado · naka-sync sa account'):t('Private · Local records','Pribado · Lokal na tala')}</span>
 {#if demo}<button on:click={()=>{if(leaveForms()&&confirm(t('Leave practice? Sample changes will be cleared.','Aalis sa demo? Mabubura ang pansamantalang pagbabago.')))lock()}}>{t('My workspace','Sariling workspace')} <ArrowRight size={16}/></button>{:else}<button on:click={()=>route('settings')}>{t('Backup','Backup')} <ShieldCheck size={16}/></button>{/if}</div>
 {/if}
 {#if error}<div class="warn" role="alert">{error}</div>{/if}
@@ -444,11 +635,31 @@ async function sync(upload:boolean){
 {:else if page==='unlock'||page==='restore'}
 <section class="narrow"><ShieldCheck size={36}/><h1>{page==='restore'?t('Restore a backup','Ibalik ang backup'):pack?t('Unlock workspace','Buksan ang workspace'):t('Create workspace','Gumawa ng workspace')}</h1>
 <p>{t('Local to this browser. Keep your passphrase safe. It cannot be reset. Use sample codes during testing.','Sa browser lang ito. Itago ang passphrase dahil walang reset. Sample code muna ang gamitin.')}</p>
+{#if cloud}
+<div class="accountSetup"><h2>{t('Online account & onboarding','Online account at pagsisimula')}</h2>
+<p>{t('Cloud sync stores full records, including learner data, in your Supabase project in recoverable form. It is not end-to-end encrypted; authorized project administrators may access it. Use only with school approval. Your local workspace passphrase is separate.','Iniimbak ng cloud sync ang buong record, kasama ang datos ng mag-aaral, sa Supabase at maaaring mabawi sa account. Hindi ito end-to-end encrypted; maaaring makita ito ng awtorisadong project administrator. Gamitin lamang nang may pahintulot ng paaralan. Iba ang local passphrase.')}</p>
+{#if account}
+<p>{t('Signed in as','Naka-sign in bilang')} <b>{email}</b> · {t('Cloud status','Status ng cloud')} · {cloudSyncState}</p>
+{#if cloudConflict}<div class="warn" role="alert">{t('Different local and cloud versions were found. Choose one before opening the workspace. Choosing this device replaces the cloud copy; choosing cloud downloads a local backup before restoring.','Magkaiba ang local at cloud version. Pumili muna. Papalitan ng device na ito ang cloud copy kung ito ang piliin; magda-download muna ng backup bago ibalik ang cloud version.')}</div>
+<div class="actions">{#if cloudData}<button class="primary" class:soft={cloudChoice==='cloud'} on:click={()=>cloudChoice='cloud'}>{cloudChoice==='cloud'?'✓ ':''}{t('Use cloud version','Gamitin ang cloud')}</button>{/if}<button class="soft" class:primary={cloudChoice==='local'} on:click={()=>cloudChoice='local'}>{cloudChoice==='local'?'✓ ':''}{t('Keep this device','Panatilihin ang device na ito')}</button></div>{/if}
+<button on:click={()=>run(async()=>{await cloud.auth.signOut({scope:'local'})})}>{t('Sign out','Mag-sign out')}</button>
+{:else}
+{#if !authReady}<p role="status">{t('Checking account session…','Sinusuri ang account session…')}</p>{/if}
+<form on:submit|preventDefault={()=>run(()=>auth(false))}>
+<label>{t('Account email','Email ng account')}<input type="email" required autocomplete="email" bind:value={email}/></label>
+<label>{t('Account password · 12+ characters','Password ng account · 12+ character')}<input required type="password" autocomplete="current-password" minlength="12" bind:value={secret}/></label>
+<div class="actions"><button class="primary" disabled={busy||!authReady}>{t('Sign in','Mag-sign in')}</button><button type="button" class="soft" disabled={busy||!authReady} on:click={()=>run(()=>auth(true))}>{t('Create account','Gumawa ng account')}</button></div>
+</form>
+<button class="soft" disabled={busy||!authReady} on:click={()=>run(requestPasswordReset)}>{t('Forgot account password?','Nakalimutan ang password ng account?')}</button>
+{#if passwordRecovery}<form on:submit|preventDefault={()=>run(updateRecoveredPassword)}>
+<label>{t('New account password · 12+ characters','Bagong password ng account · 12+ character')}<input required type="password" minlength="12" autocomplete="new-password" bind:value={secret}/></label><button class="primary" disabled={busy}>{t('Update account password','I-update ang password')}</button></form>{/if}
+{/if}</div>
+{:else}<p class="note">{t('Online accounts are not configured. This deployment is local-only until the administrator configures Supabase.','Hindi naka-configure ang online account. Lokal lamang ang deployment hanggang mai-set up ng administrator ang Supabase.')}</p>{/if}
 {#if db}<form on:submit|preventDefault={()=>run(()=>unlock(page==='restore'))}>
 {#if page==='restore'}<label>{t('Backup file','Backup file')}<input required type="file" accept=".klaseko,.tsekna" on:change={e=>rest=e.currentTarget.files?.[0]}/></label>{/if}
 <label>{t('Passphrase · 12+ characters','Passphrase · 12+ na character')}<input required type="password" minlength="12" bind:value={pw}/></label>
 {#if !pack&&page!=='restore'}<label>{t('Repeat passphrase','Ulitin ang passphrase')}<input required type="password" bind:value={again}/></label>{/if}
-<button class="primary" disabled={busy}>{t('Continue','Magpatuloy')}<ArrowRight/></button></form>
+<button class="primary" disabled={busy||!!(cloud&&account&&!cloudLoaded)}>{page==='restore'?t('Restore workspace','Ibalik ang workspace'):pack?t('Unlock workspace','Buksan ang workspace'):cloudData?t('Create local passphrase & restore cloud','Gumawa ng local passphrase at ibalik ang cloud'):t('Create workspace','Gumawa ng workspace')}<ArrowRight/></button></form>
 {#if page!=='restore'&&!pack}<button on:click={()=>go('restore')}>{t('Restore backup','Ibalik ang backup')}</button>{/if}
 {:else}<p>{t('Storage unavailable. Use a regular browser over HTTPS.','Hindi available ang storage. Gumamit ng HTTPS.')}</p>{/if}
 <button on:click={()=>enter('home')}>{demo?t('Explore demo','Tingnan ang demo'):t('Back','Bumalik')}</button></section>
@@ -482,6 +693,7 @@ async function sync(upload:boolean){
 
 {:else if page==='reports'&&reportGroup}
 <h1>{t('Reports','Mga ulat')}</h1>
+<p class="note">{t('KlaseKo quiz analytics and printable drafts are local reports, not official DepEd forms. Use DepEd LIS for current official records and templates.','Lokal na ulat at draft lamang ang analytics at napi-print mula sa KlaseKo, hindi opisyal na form ng DepEd. Gamitin ang DepEd LIS para sa kasalukuyang opisyal na rekord at template.')} <a href={officialSources[0].url} target="_blank" rel="noreferrer">DepEd LIS</a> · <a href={officialSources[1].url} target="_blank" rel="noreferrer">{t('DO 006, s. 2025','DO 006, s. 2025')}</a></p>
 <label>{t('Class','Klase')}<select value={reportGroup.id} on:change={e=>reportClass=e.currentTarget.value}>{#each d.classes as g}<option value={g.id}>{g.name}</option>{/each}</select></label>
 <section>{#each [['SF1',t('Class list','Listahan ng klase')],['SF2',t('Daily Attendance','Arawang pagpasok')],['SF9',t('Report cards','Mga kard')]] as form}
 <button class="line" on:click={()=>route('form/'+form[0],reportGroup.id)}><Files/>{form[0]} · {form[1]}<ChevronRight/></button>{/each}
@@ -630,16 +842,22 @@ async function sync(upload:boolean){
 <button class="soft" aria-pressed={contrast} on:click={()=>{contrast=!contrast;appearance()}}>{contrast?'✓ ':''}{t('High contrast','Mataas na contrast')}</button>
 <details><summary>{t('Quick help','Gabay')}</summary><p>{t('Add a class first. Open Attendance to mark learners. For paper checking, create an exam and print its QR sheets. Review each scan before saving.','Gumawa ng klase. Itala ang pagpasok. Gumawa ng pagsusulit at i-print ang QR sheet nito. Suriin ang scan bago i-save.')}</p></details>
 {#if demo}<p>{t('Demo data only. Create a private workspace to keep records.','Demo lang. Gumawa ng pribadong workspace para ma-save ang record.')}</p><button class="primary" on:click={()=>{if(leaveForms()&&(!demo||confirm(t('Leave practice? Temporary changes will be cleared.','Aalis sa demo? Mabubura ang mga pagbabago.'))))lock()}}>{t('My workspace','Sariling workspace')}</button>
-{:else}<p>{t('Encrypted on this browser. Locks after 10 minutes of inactivity. Keep regular backups.','Naka-encrypt sa browser. Magla-lock matapos ang 10 minutong walang gamit. Mag-backup nang regular.')}</p>
-<p>{t('Manual backups only. No automatic sync. Clearing browser data can erase all local records. CSV, Excel and printouts are not encrypted.','Manu-manong backup lang. Walang awtomatikong sync. Maaaring mawala ang record kapag nilinis ang browser. Walang encryption ang CSV, Excel at printout.')}</p><StorageStatus {t}/>
+{:else}<p>{t('Your workspace is encrypted on this browser and locks after 10 minutes of inactivity. Keep regular backups.','Naka-encrypt ang workspace sa browser at nagla-lock matapos ang 10 minutong walang gamit. Mag-backup nang regular.')}</p>
+<p>{t('Without a signed-in account, records stay on this browser. With account sync enabled, full records are recoverable from Supabase and are not end-to-end encrypted. Clearing browser data can erase local records. CSV, Excel and printouts are not encrypted.','Kung walang account, mananatili ang record sa browser na ito. Kapag naka-enable ang account sync, maaaring mabawi ang buong record mula sa Supabase at hindi ito end-to-end encrypted. Maaaring mawala ang lokal na kopya kapag nilinis ang browser. Walang encryption ang CSV, Excel at printout.')}</p><StorageStatus {t}/>
 <div class="actions"><button class="primary" on:click={()=>{download('KlaseKo.klaseko',JSON.stringify(pack));backupDue=false;pref('backup',String(Date.now()))}}><Download/>{t('Backup','I-backup')}</button><button class="soft" on:click={()=>go('restore')}>{t('Restore','Ibalik')}</button><button on:click={()=>{if(leaveForms()&&(!demo||confirm(t('Leave practice? Temporary changes will be cleared.','Aalis sa demo? Mabubura ang mga pagbabago.'))))lock()}}><LockKeyhole/>{t('Lock','I-lock')}</button></div>
-{#if cloud}<h2>{t('Cloud backup','Backup sa cloud')}</h2>{#if account}<p>{email}</p><button class="soft" on:click={()=>run(async()=>{await cloud.auth.signOut({scope:'local'});account='';email='';msg=''})}>{t('Sign out','Mag-sign out')}</button><button on:click={()=>run(()=>sync(true))}>{t('Upload','I-upload')}</button><button on:click={()=>run(()=>sync(false))}>{t('Download','I-download')}</button>
+{#if cloud}<h2>{t('Account & automatic sync','Account at awtomatikong sync')}</h2>
+<p>{t('Recoverable full records are synced automatically after local saves. Supabase project administrators may access these records; this is not end-to-end encryption. Use only with school authorization.','Awtomatikong sini-sync ang buong record pagkatapos mag-save. Maaaring makita ito ng Supabase project administrator; hindi ito end-to-end encryption. Gamitin lamang nang may pahintulot ng paaralan.')}</p>
+{#if account}<p>{email} · {t('Cloud status','Status ng cloud')} · {cloudSyncState}</p>
+{#if cloudConflict}<div class="warn" role="alert">{t('Local and cloud records differ. Resolve the conflict before syncing.','Magkaiba ang local at cloud record. Lutasin muna ang conflict bago mag-sync.')}</div><div class="actions">{#if cloudData}<button class="primary" on:click={()=>run(()=>resolveCloudConflict('cloud'))}>{t('Restore cloud version','Ibalik ang cloud')}</button>{/if}<button class="soft" on:click={()=>run(()=>resolveCloudConflict('local'))}>{t('Use this device','Gamitin ang device na ito')}</button></div>{/if}
+<div class="actions"><button class="soft" on:click={()=>run(loadCloudRecord)}>{t('Refresh cloud status','I-refresh ang status ng cloud')}</button><button class="soft" on:click={()=>run(syncNow)}>{t('Sync now','I-sync ngayon')}</button></div>
+<button class="soft" on:click={()=>run(async()=>{await cloud.auth.signOut({scope:'local'})})}>{t('Sign out','Mag-sign out')}</button>
+<h3>{t('Optional encrypted snapshot','Opsyonal na encrypted snapshot')}</h3><p>{t('This separate backup remains encrypted with your local workspace passphrase.','Hiwalay ito sa awtomatikong sync at naka-encrypt gamit ang local passphrase.')}</p><button on:click={()=>run(()=>sync(true))}>{t('Upload encrypted snapshot','I-upload ang encrypted snapshot')}</button><button on:click={()=>run(()=>sync(false))}>{t('Download encrypted snapshot','I-download ang encrypted snapshot')}</button>
 {:else}
 <form on:submit|preventDefault={()=>run(()=>auth(false))}>
 <label>Email<input type="email" required autocomplete="email" bind:value={email}/></label>
 <label>{t('Cloud password · different from your local passphrase','Password sa cloud · iba sa lokal na passphrase')}<input required type="password" autocomplete="current-password" minlength="12" bind:value={secret}/></label>
-<div class="actions"><button class="primary" disabled={busy}>{t('Sign in','Mag-sign in')}</button><button type="button" class="soft" disabled={busy} on:click={()=>run(()=>auth(true))}>{t('Create cloud account','Gumawa ng cloud account')}</button></div>
-</form>{/if}
+<div class="actions"><button class="primary" disabled={busy||!authReady}>{t('Sign in','Mag-sign in')}</button><button type="button" class="soft" disabled={busy||!authReady} on:click={()=>run(()=>auth(true))}>{t('Create cloud account','Gumawa ng cloud account')}</button></div>
+</form><button class="soft" disabled={busy||!authReady} on:click={()=>run(requestPasswordReset)}>{t('Forgot account password?','Nakalimutan ang password ng account?')}</button>{#if passwordRecovery}<form on:submit|preventDefault={()=>run(updateRecoveredPassword)}><label>{t('New account password','Bagong password ng account')}<input type="password" required minlength="12" autocomplete="new-password" bind:value={secret}/></label><button class="primary">{t('Update account password','I-update ang password')}</button></form>{/if}{/if}
 {:else}<p>{t('Cloud services are not configured. Use an encrypted file to move between devices.','Walang nakakabit na cloud. Gamitin ang encrypted file para lumipat ng device.')}</p>{/if}
 <button class="danger" on:click={()=>confirmDelete()&&run(async()=>{await transact(db,pack,null);pack=null;lock()})}><Trash2/>{t('Erase local workspace','Burahin ang lokal na workspace')}</button>{/if}</section>
 {:else if q&&c&&s}
