@@ -254,7 +254,7 @@ async function saveForms(values:Record<string,string>){
 }
 function leaveForms(){if(page==='quiz'&&demo&&(quizkey||items.length||name)&&!confirm(t('Leave this practice exam? Unsaved work will be lost.','Iwan ang pagsusulit? Mawawala ang hindi pa na-save.')))return false;if(page==='quiz'&&saveState==='failed'&&!confirm(t('Draft not saved. Leave anyway?','Hindi na-save. Umalis pa rin?')))return false;return !dirtyForms||confirm(t('Discard unsaved worksheet changes?','Iwan ang hindi pa nai-save na tala?'))}
 let fil=false,page='home',d:Store=samples(),demo=true,ready=false,db:any,pack:any,key:any,offline=false
-let selected='0',cid='0',name='',list='',answer='',index=0,mapping='',target=75,quizkey='',edit=false,parent='',draft='',pw='',again='',error='',busy=false,photo=false,canvas:HTMLCanvasElement,rest:File|undefined
+let selected='0',cid='0',name='',list='',answer='',index=0,mapping='',target=75,quizkey='',edit=false,parent='',draft='',error='',busy=false,photo=false,canvas:HTMLCanvasElement,rest:File|undefined
 let timer:any,epoch=0,term='',msg='',email='',secret='',cloud:any,account='',remote=''
 const cloudURL=import.meta.env.VITE_SUPABASE_URL,cloudKey=import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
 $: t=fil?(a:string,b:string)=>b:(a:string,b:string)=>a
@@ -274,10 +274,10 @@ function go(p:string){
  if(p==='home'&&!demo&&!d.classes.some(g=>g.id===cid)){try{cid=localStorage.getItem('tk.lastClass')||''}catch{}}
  if(p==='classes')classSearch=''
  tick().then(()=>document.getElementById('content')?.focus({preventScroll:true}))
- profile=false;undoQuiz=undefined;if(p==='home'&&!d.classes.some(g=>g.id===cid))cid=d.classes[0]?.id||'';qrStatus=scanMsg='';if(p!=='check'&&p!=='detail')liveActive=false;if(p!=='quiz')sourceText='';if(p==='more'||p==='years'){if(!d.classes.some(x=>x.id===cid))cid=d.classes[0]?.id||''}if(p==='classes')yearFilter='';dirtyForms=false;error=msg=term='';page=p;individual=-1;photo=verified=missingOnly=false;rawScan='';flags=[];queue=[];focusItem=0;if(p!=='quiz'){items=[];bankQuery=''};answer='';pw=again='';legacy=needsFile=false;recoveryInput=undefined;rest=undefined;epoch++;window.scrollTo(0,0)}
+ profile=false;undoQuiz=undefined;if(p==='home'&&!d.classes.some(g=>g.id===cid))cid=d.classes[0]?.id||'';qrStatus=scanMsg='';if(p!=='check'&&p!=='detail')liveActive=false;if(p!=='quiz')sourceText='';if(p==='more'||p==='years'){if(!d.classes.some(x=>x.id===cid))cid=d.classes[0]?.id||''}if(p==='classes')yearFilter='';dirtyForms=false;error=msg=term='';page=p;individual=-1;photo=verified=missingOnly=false;rawScan='';flags=[];queue=[];focusItem=0;if(p!=='quiz'){items=[];bankQuery=''};answer='';needsFile=false;recoveryInput=undefined;rest=undefined;epoch++;window.scrollTo(0,0)}
 function resetDemo(){stopBackup();teacher=school=year='';savedDraft=null;saveState='';revision++;clearTimeout(draftTimer);sourceText=schoolYear=newClass=yearFilter='';liveActive=false;clearTimeout(timer);key=null;account='';cloud?.auth.signOut({scope:'local'});demo=true;d=samples();name=list=quizkey=draft=mapping=email=secret='';remote='';go('welcome')}
-let legacy=false,needsFile=false,recoveryInput:File|undefined
-function start(){if(busy)return;go('unlock');legacy=needsFile=false;void run(()=>unlock())}
+let archive:any,needsFile=false,recoveryInput:File|undefined
+function start(){if(busy)return;go('unlock');needsFile=false;void run(()=>unlock())}
 onMount(()=>{
  try{if(localStorage.getItem('tsekna.lang')==='fil')language()}catch{}
  try{pins=JSON.parse(localStorage.getItem('tk.pins')||'[]');hits=JSON.parse(localStorage.getItem('tk.usage')||'{}');backupDue=Date.now()-Number(localStorage.getItem('tk.backup'))>604800000}catch{}
@@ -287,7 +287,7 @@ onMount(()=>{
  notice();reg.addEventListener('updatefound',()=>reg.installing?.addEventListener('statechange',notice))
  reg.update().catch(()=>{})
  })
- openDB().then(async v=>{db=v;pack=await transact(db,undefined,undefined);if(pack&&page==='home') {go('unlock');await run(()=>unlock())}else if(!pack&&page==='home'){try{if(!localStorage.getItem('tk.seen'))go('welcome')}catch{go('welcome')}}}).catch(()=>db=null).finally(()=>ready=true)
+ openDB().then(async v=>{db=v;pack=await transact(db,undefined,undefined);archive=await archivedCopy(db);if(pack&&page==='home') {go('unlock');await run(()=>unlock())}else if(!pack&&page==='home'){try{if(!localStorage.getItem('tk.seen'))go('welcome')}catch{go('welcome')}}}).catch(()=>db=null).finally(()=>ready=true)
  if(cloudURL&&cloudKey)import('@supabase/supabase-js').then(({createClient})=>{
  cloud=createClient(cloudURL,cloudKey,{auth:{persistSession:true,detectSessionInUrl:true}})
  cloud.auth.onAuthStateChange((event:string,session:any)=>{
@@ -307,12 +307,15 @@ async function unlock(restore=false){
  const prev=pack,token=epoch
  if(restore&&(!rest||rest.size>20000000))throw Error();const next=restore?JSON.parse(await rest!.text()):pack
  let data:Store,k:any,record=next
- if(next){
+ if(next&&!next.device&&!restore){
+ if(next.v!==2||!next.body||!next.iv||!next.salt)throw Error()
+ data=blank()
+ }else if(next){
  if(next.v!==2||typeof next.salt!=='string'||typeof next.body!=='string')throw Error()
  let credential=await storedKey(db,next.salt)
- if(next.device&&recoveryInput&&recoveryInput.size<256)credential=(await recoveryInput.text()).trim()
- if(!next.device)credential=pw
- if(!credential){legacy=!next.device;needsFile=!!next.device;return}
+ if(recoveryInput&&recoveryInput.size<=4096)credential=(await recoveryInput.text()).replace(/\r?\n$/,'')
+
+ if(!credential){needsFile=true;return}
  try{const opened=await unseal(next,credential);data=validate(opened.data);k=opened.key}
  catch{error=t('Could not open this copy. Your saved records are unchanged.','Hindi mabuksan ang kopya. Walang nabago sa tala.');return}
  }else data=blank()
@@ -321,8 +324,9 @@ async function unlock(restore=false){
  if(token!==epoch)return
  if(restore&&prev&&!confirm(t('Replace all local records with this backup?','Palitan ang lahat ng lokal na record?')))return
  if(restore&&prev)download('KlaseKo-before-restore.klaseko',JSON.stringify(prev));if(restore||!prev?.device)await transact(db,prev,record,k)
+ if(prev&&!prev.device)archive=prev
  stopBackup();pack=record;if(token!==epoch)return
- key=k;d=data;cid='';demo=false;legacy=needsFile=false;recoveryInput=undefined;go('home');void readDraft()
+ key=k;d=data;cid='';demo=false;needsFile=false;recoveryInput=undefined;go('home');void readDraft()
 }
 async function commit(next:Store,p:string){
  const token=epoch
@@ -425,7 +429,7 @@ async function auth(){
 }
 
 import {mergeRecords} from '$lib/sync.js'
-import {syncState} from '$lib/vault.js'
+import {syncState,archivedCopy} from '$lib/vault.js'
 async function previousCopy(){
  if(!account||!cloudCipher)throw Error()
  const user=account,cipher=cloudCipher,localKey=key,salt=pack.salt
@@ -651,9 +655,9 @@ async function sync(choice=''){
 <section class="narrow"><ShieldCheck size={36}/><h1>{page==='restore'?t('Restore a backup','Ibalik ang backup'):t('Open records','Buksan ang tala')}</h1>
 
 {#if db}<form on:submit|preventDefault={()=>run(()=>unlock(page==='restore'))}>
-{#if page==='restore'}<label>{t('Backup file','Backup file')}<input required type="file" accept=".klaseko,.tsekna" on:change={e=>{rest=e.currentTarget.files?.[0];legacy=needsFile=false;pw='';recoveryInput=undefined}}/></label>{/if}
-{#if legacy}<label>{t('Enter your old passphrase once. Anyone using this browser can then open these records.','Ilagay ang dating passphrase nang isang beses. Pagkatapos, mabubuksan ng sinumang gumagamit ng browser ang tala.')}<input type="password" required bind:value={pw}/></label>{/if}
-{#if needsFile}<label>{t('Choose the recovery file from your original device','Piliin ang recovery file mula sa unang device')}<input required type="file" accept=".key" on:change={e=>recoveryInput=e.currentTarget.files?.[0]}/></label>{/if}
+{#if page==='restore'}<label>{t('Backup file','Backup file')}<input required type="file" accept=".klaseko,.tsekna" on:change={e=>{rest=e.currentTarget.files?.[0];needsFile=false;recoveryInput=undefined}}/></label>{/if}
+
+{#if needsFile}<label>{t('Select the original key file','Piliin ang file ng dating susi')}<input required type="file" accept=".key,.txt" on:change={e=>recoveryInput=e.currentTarget.files?.[0]}/></label>{/if}
 
 <button class="primary" disabled={busy}>{t('Continue','Magpatuloy')}<ArrowRight/></button></form>
 {#if page!=='restore'&&!pack}<button on:click={()=>go('restore')}>{t('Restore backup','Ibalik ang backup')}</button>{/if}
@@ -661,6 +665,9 @@ async function sync(choice=''){
 <button on:click={()=>enter('home')}>{demo?t('Explore demo','Tingnan ang demo'):t('Back','Bumalik')}</button></section>
 {:else if ['home','quizzes','reports'].includes(page)}
 {#if page==='home'}
+{#if archive&&!demo}<details class="note"><summary>{t('Earlier records saved separately','Nakatabi ang lumang tala')}</summary>
+<p>{t('Sign in with the same email to sync your classes. For unsynced records, save this original copy before clearing browser data. Restore requires the original key in a file.','Mag-sign in gamit ang dating email para mag-sync. I-download ang lumang kopya bago linisin ang browser. Kailangan ang file ng dating susi para sa mga hindi na-sync.')}</p>
+<button class="soft" on:click={()=>download('KlaseKo-original.klaseko',JSON.stringify(archive))}><Download/>{t('Save original copy','I-save ang lumang kopya')}</button></details>{/if}
 <div class="today"><small>{new Date().toLocaleDateString(fil?'fil-PH':'en-PH',{weekday:'long',month:'long',day:'numeric'})}</small>
 <h1>{greeting==='morning'?t('Good morning','Magandang umaga'):greeting==='afternoon'?t('Good afternoon','Magandang hapon'):t('Good evening','Magandang gabi')}, Teacher{displayName?' '+displayName:''}!</h1></div>
 
@@ -863,7 +870,7 @@ async function sync(choice=''){
 <button class="primary" disabled={busy}>{t('Email me a sign-in link','Ipadala ang link sa email')}</button>
 </form>{/if}
 {:else}<p>{t('Cloud services are not configured. Use an encrypted file to move between devices.','Walang nakakabit na cloud. Gamitin ang encrypted file para lumipat ng device.')}</p>{/if}
-<button class="danger" on:click={()=>confirmDelete()&&run(async()=>{await transact(db,pack,null);pack=null;resetDemo()})}><Trash2/>{t('Erase local records','Burahin ang lokal na tala')}</button>{/if}</section>
+<button class="danger" on:click={()=>confirmDelete()&&run(async()=>{await transact(db,pack,null);pack=null;resetDemo()})}><Trash2/>{archive?t('Erase current records only','Burahin ang kasalukuyang tala lang'):t('Erase local records','Burahin ang lokal na tala')}</button>{/if}</section>
 {:else if q&&c&&s}
 {@const prev=d.quizzes.find(x=>x.id===q?.parent)}
 <div class="heading"><button on:click={()=>go(page==='detail'?'home':'detail')}><ArrowLeft size={18}/>{page==='detail'?t('Home','Home'):q.name}</button><button on:click={()=>window.print()}><Printer size={18}/>{t('Print / PDF','I-print / PDF')}</button></div>

@@ -39,12 +39,19 @@ export function storedKey(db,salt){return new Promise((resolve,reject)=>{
  req.onsuccess=()=>resolve(req.result)
  req.onerror=()=>reject(req.error)
 })}
+export function archivedCopy(db){return new Promise((resolve,reject)=>{
+ const req=db.transaction('vault').objectStore('vault').get('original-encrypted-copy')
+ req.onsuccess=()=>resolve(req.result)
+ req.onerror=()=>reject(req.error)
+})}
 function transact(db,old,next,deviceKey=null){return new Promise((resolve,reject)=>{
  const tx=db.transaction('vault',next===undefined?'readonly':'readwrite'), store=tx.objectStore('vault'), req=store.get(1)
  req.onsuccess=()=>{if(next!==undefined){
  if(req.result?.iv!==old?.iv)return tx.abort()
  if(next===null){store.delete(1);store.delete('sync');store.delete('key:'+old.salt)}
- else {if(deviceKey)store.put(deviceKey,'key:'+next.salt);store.put(next,1)}
+ else {
+ if(req.result&&!req.result.device&&next.device)store.add(req.result,'original-encrypted-copy')
+ if(deviceKey)store.put(deviceKey,'key:'+next.salt);store.put(next,1)}
  }}
  tx.oncomplete=()=>resolve(req.result)
  tx.onabort=()=>reject(Error('Hindi na-save. Tingnan ang storage o i-reload kung may ibang tab.'))

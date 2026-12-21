@@ -21,6 +21,6 @@ No native SQLite migration, photo OCR, commercial licenses or checkout in this b
 ## Brand and backups
 This build uses Petrol, Tangerine, Ivory and Sea Glass. The app wordmark and symbol are vector paths under static/. The black wordmark appears on KlaseKo classroom printouts. Scanner sheets and school form layouts keep their original dimensions. The original local database and cloud table names remain unchanged for compatibility.
 
-New encrypted backups use .klaseko. Restore accepts both .klaseko and older .tsekna files. Save KlaseKo.key before changing devices. Older copies require their original passphrase once. Data belongs to a single browser profile and origin, including the port. Use a backup when changing addresses.
+New encrypted backups use .klaseko. Restore accepts both .klaseko and older .tsekna files. Save KlaseKo.key before changing devices. Older encrypted records are archived separately. For manual recovery, use Restore with the original backup and a private UTF-8 key file containing the exact original secret. Keep this file separate from the backup. Data belongs to a single browser profile and origin, including the port. Use a backup when changing addresses.
 
 Run node tests/branding.mjs after building to check the manifest, offline assets, spreadsheet name and restore filter. Use tests/ui.cjs for the current browser flow.
