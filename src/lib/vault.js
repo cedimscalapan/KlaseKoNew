@@ -21,8 +21,8 @@ async function unseal(pack,p){
  }
  return {key,data}
 }
-function openDB(){return new Promise((resolve,reject)=>{
- const req=indexedDB.open('TseknaPilot',1)
+function openDB(name='TseknaPilot'){return new Promise((resolve,reject)=>{
+ const req=indexedDB.open(name,1)
  req.onupgradeneeded=()=>req.result.createObjectStore('vault')
  req.onsuccess=()=>resolve(req.result)
  req.onerror=()=>reject(req.error)

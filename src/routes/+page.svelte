@@ -4,7 +4,7 @@ import Welcome from '$lib/Welcome.svelte'
 import AnswerPad from '$lib/AnswerPad.svelte'
 
 let size='standard',contrast=false,teacher='',school='',year='',greeting='',classSearch=''
-function enter(p:string){pref('seen','1');if(p==='unlock')start();else go(p)}
+function enter(p:string){if(p==='unlock')start();else {if(p==='home'&&demo)sessionStorage.setItem('kk.demo','1');go(p)}}
 function appearance(){
  document.documentElement.dataset.size=size
  document.documentElement.classList.toggle('contrast',contrast)
@@ -277,7 +277,35 @@ function go(p:string){
  profile=false;undoQuiz=undefined;if(p==='home'&&!d.classes.some(g=>g.id===cid))cid=d.classes[0]?.id||'';qrStatus=scanMsg='';if(p!=='check'&&p!=='detail')liveActive=false;if(p!=='quiz')sourceText='';if(p==='more'||p==='years'){if(!d.classes.some(x=>x.id===cid))cid=d.classes[0]?.id||''}if(p==='classes')yearFilter='';dirtyForms=false;error=msg=term='';page=p;individual=-1;photo=verified=missingOnly=false;rawScan='';flags=[];queue=[];focusItem=0;if(p!=='quiz'){items=[];bankQuery=''};answer='';needsFile=false;recoveryInput=undefined;rest=undefined;epoch++;window.scrollTo(0,0)}
 function resetDemo(){stopBackup();teacher=school=year='';savedDraft=null;saveState='';revision++;clearTimeout(draftTimer);sourceText=schoolYear=newClass=yearFilter='';liveActive=false;clearTimeout(timer);key=null;account='';cloud?.auth.signOut({scope:'local'});demo=true;d=samples();name=list=quizkey=draft=mapping=email=secret='';remote='';go('welcome')}
 let archive:any,needsFile=false,recoveryInput:File|undefined
-function start(){if(busy)return;go('unlock');needsFile=false;void run(()=>unlock())}
+function start(){if(!busy){secret='';go('signup')}}
+let opening='',authPending=false
+function forgetSession(){
+ stopBackup();secret=email=account=opening='';key=pack=archive=db=null;demo=true;d=samples();savedDraft=null
+ clearTimeout(draftTimer);revision++;sessionStorage.removeItem('kk.demo');go('welcome')
+}
+async function openTeacher(user:any){
+ if(!user?.id||opening===user.id||account===user.id&&!demo)return
+ if(account&&account!==user.id){location.reload();return}
+ opening=user.id
+ const id=user.id
+ try{
+ const original=await openDB()
+ const state:any=await syncState(original,undefined)
+ const previous:any=await transact(original,undefined,undefined)
+ let useOriginal=state?.owner===id
+ if(!state&&previous&&!localStorage.getItem('kk.originalOwner')){
+ if(confirm(t('Link existing offline records on this browser to ','Iugnay ang mga dating tala sa browser na ito sa ')+user.email+'?'))localStorage.setItem('kk.originalOwner',id)
+ }
+ if(!state&&localStorage.getItem('kk.originalOwner')===id)useOriginal=true
+ const local=useOriginal?original:await openDB('KlaseKo-'+id)
+ const saved=await transact(local,undefined,undefined),old=await archivedCopy(local)
+ if(opening!==id)return
+ db=local;pack=saved;archive=old;account=id;email=user.email
+ sessionStorage.removeItem('kk.demo');go('unlock')
+ await unlock()
+ }catch{forgetSession();error=t('Cannot open local storage. Sign in again in a regular browser.','Hindi mabuksan ang storage. Mag-sign in muli sa regular na browser.')}
+ finally{if(opening===id)opening='';ready=true}
+}
 onMount(()=>{
  try{if(localStorage.getItem('tsekna.lang')==='fil')language()}catch{}
  try{pins=JSON.parse(localStorage.getItem('tk.pins')||'[]');hits=JSON.parse(localStorage.getItem('tk.usage')||'{}');backupDue=Date.now()-Number(localStorage.getItem('tk.backup'))>604800000}catch{}
@@ -287,18 +315,19 @@ onMount(()=>{
  notice();reg.addEventListener('updatefound',()=>reg.installing?.addEventListener('statechange',notice))
  reg.update().catch(()=>{})
  })
- openDB().then(async v=>{db=v;pack=await transact(db,undefined,undefined);archive=await archivedCopy(db);if(pack&&page==='home') {go('unlock');await run(()=>unlock())}else if(!pack&&page==='home'){try{if(!localStorage.getItem('tk.seen'))go('welcome')}catch{go('welcome')}}}).catch(()=>db=null).finally(()=>ready=true)
+ if(!sessionStorage.getItem('kk.demo'))go('welcome')
+ ready=true
  if(cloudURL&&cloudKey)import('@supabase/supabase-js').then(({createClient})=>{
- cloud=createClient(cloudURL,cloudKey,{auth:{persistSession:true,detectSessionInUrl:true}})
+ cloud=createClient(cloudURL,cloudKey,{auth:{persistSession:true,detectSessionInUrl:false}})
  cloud.auth.onAuthStateChange((event:string,session:any)=>{
- if(event==='SIGNED_OUT'){stopBackup();account=email='';return}
- if(session?.user&&(event==='SIGNED_IN'||event==='INITIAL_SESSION'||event==='TOKEN_REFRESHED')){
- if(account!==session.user.id)stopBackup()
- account=session.user.id;email=session.user.email
-
+ if(event==='SIGNED_OUT'){forgetSession();location.reload();return}
+ if(session?.user&&!authPending)setTimeout(()=>{if(!authPending&&!account)void openTeacher(session.user);else if(account&&account!==session.user.id)location.reload()},0)
+ })
+ if(!navigator.onLine){
+ const cached=JSON.parse(localStorage.getItem('sb-'+new URL(cloudURL).hostname.split('.')[0]+'-auth-token')||'null')
+ if(cached?.user)void openTeacher(cached.user)
  }
- })
- })
+ }).catch(()=>error=t('Could not load sign-in. Reopen the app online.','Buksan muli ang app kapag online.'))
  return ()=>clearTimeout(timer)
 })
 async function run(fn:()=>Promise<any>){if(busy)return;busy=true;error=msg='';try{await fn()}catch{error=t('Could not complete this action. Check your entries and available storage.','Hindi natuloy. Suriin ang mga sagot at storage.')}finally{busy=false}}
@@ -413,21 +442,22 @@ function report(xlsx=false){
 }
 function confirmDelete(){return confirm(t('Permanently delete this and all related scores?','Burahin ito at lahat ng kaugnay na iskor?'))}
 async function auth(){
- const token=epoch
- if(!cloud||demo||!email.includes('@'))throw Error()
- localStorage.setItem('kk.request',email.trim().toLowerCase());const res=await cloud.auth.signInWithOtp({email:email.trim(),options:{emailRedirectTo:location.origin}})
- if(token!==epoch)return
- if(res.error)throw Error()
- msg=t('Open the link in your email in this browser.','Buksan ang link sa email gamit ang browser na ito.')
-
-
-
-
-
-
-
+ if(!navigator.onLine){error=t('Go online to create an account or sign in.','Kumonekta sa internet para gumawa ng account o mag-sign in.');return}
+ if(!cloud||authPending)return
+ const signup=page==='signup',credentials={email:email.trim(),password:secret}
+ authPending=true
+ try{
+ const res=signup?await cloud.auth.signUp({...credentials,options:{data:{role:'teacher'}}}):await cloud.auth.signInWithPassword(credentials)
+ if(res.error){
+ error=res.error.code==='user_already_exists'?t('This email already has an account. Sign in instead.','May account na ang email na ito. Mag-sign in.'):res.error.code==='invalid_credentials'?t('Check your email and password.','Suriin ang email at password.'):res.error.message
+ return
+ }
+ if(!res.data.session){error=t('Sign-in is not complete. Please sign in again.','Hindi pa kumpleto. Mag-sign in muli.');return}
+ secret=''
+ await openTeacher(res.data.session.user)
+ }catch{error=t('Could not connect. Please try again.','Hindi makakonekta. Subukan muli.')}
+ finally{authPending=false}
 }
-
 import {mergeRecords} from '$lib/sync.js'
 import {syncState,archivedCopy} from '$lib/vault.js'
 async function previousCopy(){
@@ -474,12 +504,9 @@ async function sync(choice=''){
  if(!current())return
  if(state&&state.owner!==user){statusText=t('Use your original email to sync this device.','Gamitin ang dating email para mag-sync.');return}
  if(!state){
- if(localStorage.getItem('kk.request')!==email.toLowerCase()&&!confirm(t('Sync all records on this device with ','I-sync ang lahat ng tala sa device na ito sa ')+email+'?')){
- await cloud.auth.signOut({scope:'local'});return
- }
  state={owner:user,revision:''}
  await syncState(db,state)
- localStorage.removeItem('kk.request')
+
  }
  const table=()=>cloud.from('teacher_backups')
  if(!cloudCipher){
@@ -624,7 +651,7 @@ async function sync(choice=''){
 </script>
 <svelte:window on:keydown={e=>{if(e.key==='Escape'&&profile){profile=false;document.querySelector<HTMLButtonElement>('.avatar')?.focus()}}}/>
 <a class="skip" href="#content">{t('Skip to content','Pumunta sa nilalaman')}</a>
-<div class="shell" class:gate={!ready||['welcome','unlock','restore'].includes(page)}>
+<div class="shell" class:gate={!ready||['welcome','signup','signin','unlock','restore'].includes(page)}>
 <aside>
 <div class="brand"><img class="kkLogo" src="/kk-reverse.svg" alt="KlaseKo"/></div>
 
@@ -637,19 +664,32 @@ async function sync(choice=''){
 <div class="body">
 <header><b class="desktop">{current}</b><b class="mobile"><img class="kkLogo" src="/klaseko.svg" alt="KlaseKo"/></b><div class="flex items-center gap-3"><span class="status"><i></i>{offline?t('Offline ready','Handa offline'):t('Local mode','Lokal')}</span>
 <button class="language" on:click={language}><Globe2 size={17}/>{fil?'English':'Filipino'}</button>
-{#if !['welcome','unlock','restore'].includes(page)}<button class="avatar" aria-expanded={profile} aria-label={t('Menu','Menu')} on:click={()=>profile=!profile}>{demo?'D':'T'}</button>
+{#if !['welcome','signup','signin','unlock','restore'].includes(page)}<button class="avatar" aria-expanded={profile} aria-label={t('Menu','Menu')} on:click={()=>profile=!profile}>{demo?'D':'T'}</button>
 {#if profile}<div class="account"><button on:click={()=>route('more')}><Files/>{t('More tools','Iba pang gamit')}</button><button on:click={()=>route('settings')}><Settings2/>{t('Settings & backup','Settings at backup')}</button>{#if demo}<button on:click={()=>{if(leaveForms()&&(!demo||confirm(t('Leave practice? Temporary changes will be cleared.','Aalis sa demo? Mabubura ang mga pagbabago.'))))start()}}>{t('Get started','Magsimula')}</button>{/if}</div>{/if}{/if}</div></header>
 {#if updateReady&&page==='home'}<button class="soft" on:click={()=>{navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});waiting?.postMessage('activate')}}>{t('Update available · Save your work in all tabs, then reload','May update · I-save ang gawa sa lahat ng tab bago i-reload')}</button>{/if}
 {#if undoQuiz&&page==='detail'&&undoQuiz.id===selected}<button class="soft" on:click={async()=>{if(undoQuiz)await replace(undoQuiz)}}>{t('Undo last score','Ibalik ang dating marka')}</button>{/if}
 <main id="content" tabindex="-1">
 {#if ['analysis','record','worksheet','exam','plan'].includes(page)}<div class="printSignature"><img src="/kk-print.svg" alt="KlaseKo"/></div>{/if}
-{#if ready&&!['welcome','unlock','restore'].includes(page)}
+{#if ready&&!['welcome','signup','signin','unlock','restore'].includes(page)}
 <div class="statebar screen"><span role="status">{demo?t('Practice mode · Temporary data','Demo · Pansamantala lang'):dirtyForms?t('Unsaved changes','Hindi pa na-save'):account?statusText:t('Saved locally · Sign in to sync','Naka-save dito · Mag-sign in para mag-sync')}</span>
 {#if demo}<button on:click={()=>{if(leaveForms()&&confirm(t('Leave practice? Sample changes will be cleared.','Aalis sa demo? Mabubura ang pansamantalang pagbabago.')))start()}}>{t('Get started','Magsimula')} <ArrowRight size={16}/></button>{:else}<button on:click={()=>route('settings')}>{t('Sync','Sync')} <ShieldCheck size={16}/></button>{/if}</div>
 {/if}
 {#if error}<div class="warn" role="alert">{error}</div>{/if}
 {#if msg}<div class="note" role="status">{msg}</div>{/if}
 {#if !ready}<p role="status">{t('Opening KlaseKo…','Binubuksan ang KlaseKo…')}</p>
+{:else if page==='signup'||page==='signin'}
+<section class="teacherAuth">
+<h1>{page==='signup'?t('Create your teacher account','Gumawa ng teacher account'):t('Sign in','Mag-sign in')}</h1>
+<p>{t('Use the same email and password on your phone and laptop to sync your classes.','Gamitin ang parehong email at password sa phone at laptop para mag-sync ang mga klase.')}</p>
+<form on:submit|preventDefault={()=>run(auth)}>
+<label>Email<input required type="email" autocomplete="email" autocapitalize="none" bind:value={email}/></label>
+<label>Password<input required type="password" minlength={page==='signup'?8:1} autocomplete={page==='signup'?'new-password':'current-password'} bind:value={secret}/></label>
+{#if page==='signup'}<small>{t('At least 8 characters','8 character o higit pa')}</small>{/if}
+<button class="primary" disabled={!cloud||busy}>{busy?t('Opening…','Binubuksan…'):page==='signup'?t('Create account','Gumawa ng account'):t('Sign in','Mag-sign in')}<ArrowRight size={18}/></button>
+</form>
+<button disabled={busy} on:click={()=>{secret='';go(page==='signup'?'signin':'signup')}}>{page==='signup'?t('Already have an account? Sign in','May account na? Mag-sign in'):t('Create an account','Gumawa ng account')}</button>
+<button disabled={busy} on:click={()=>{secret=email='';go('welcome')}}>{t('Back','Bumalik')}</button>
+</section>
 {:else if page==='welcome'}<Welcome {t} choose={enter}/>
 {:else if page==='unlock'||page==='restore'}
 <section class="narrow"><ShieldCheck size={36}/><h1>{page==='restore'?t('Restore a backup','Ibalik ang backup'):t('Open records','Buksan ang tala')}</h1>
@@ -689,7 +729,7 @@ async function sync(choice=''){
 </div>
 {/if}
 {#if !demo&&savedDraft}<button class="line" on:click={resume}><Pencil/>{t('Resume draft','Ituloy ang draft')} · {savedDraft.name||t('New exam','Bagong pagsusulit')}<ChevronRight/></button>{/if}
-{#if !demo&&!account}<form class="syncIntro" on:submit|preventDefault={()=>run(auth)}><label>{t('Enter your email for automatic sync and backup','Email para sa awtomatikong sync at backup')}<input type="email" required autocomplete="email" placeholder="Email" bind:value={email}/></label><button class="primary" disabled={busy||!cloud}>{t('Email me a sign-in link','Ipadala ang link sa email')}</button></form>{/if}
+
 
 
 
@@ -862,13 +902,9 @@ async function sync(choice=''){
 <button disabled={pushing} on:click={()=>sync('remote')}>{t('Keep cloud edits','Piliin ang nasa cloud')}</button>
 {:else}<button disabled={pushing} on:click={()=>sync()}>{t('Sync now','I-sync ngayon')}</button>{/if}
 <button disabled={!cloudCipher||busy} on:click={()=>run(previousCopy)}>{t('Download previous backup','I-download ang naunang backup')}</button>
-<button class="soft" on:click={()=>run(async()=>{stopBackup();await cloud.auth.signOut({scope:'local'});account='';email=''})}>{t('Sign out','Mag-sign out')}</button>
+<button class="soft" on:click={()=>run(async()=>{const result=await cloud.auth.signOut({scope:'local'});if(result.error)throw result.error})}>{t('Sign out','Mag-sign out')}</button>
 {:else}
-<form on:submit|preventDefault={()=>run(()=>auth())}>
-<label>Email<input type="email" required autocomplete="email" bind:value={email}/></label>
-
-<button class="primary" disabled={busy}>{t('Email me a sign-in link','Ipadala ang link sa email')}</button>
-</form>{/if}
+<button on:click={()=>go('signin')}>{t('Sign in','Mag-sign in')}</button>{/if}
 {:else}<p>{t('Cloud services are not configured. Use an encrypted file to move between devices.','Walang nakakabit na cloud. Gamitin ang encrypted file para lumipat ng device.')}</p>{/if}
 <button class="danger" on:click={()=>confirmDelete()&&run(async()=>{await transact(db,pack,null);pack=null;resetDemo()})}><Trash2/>{archive?t('Erase current records only','Burahin ang kasalukuyang tala lang'):t('Erase local records','Burahin ang lokal na tala')}</button>{/if}</section>
 {:else if q&&c&&s}

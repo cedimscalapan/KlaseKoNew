@@ -312,3 +312,13 @@ aside .foot p{margin-bottom:0}
 }
 @media(max-width:365px){.deskArt{top:12%}.lesson p{max-width:72%}}
 }
+
+@media screen{
+.teacherAuth{max-width:460px;margin:5vh auto;padding:clamp(18px,4vw,36px);border-radius:22px}
+.teacherAuth h1{line-height:1.25;font-size:1.6rem}
+.teacherAuth button{width:100%}
+.teacherAuth input{margin:6px 0 0}
+.teacherAuth .primary{margin:20px 0 8px}
+.teacherAuth label{display:block;margin-top:16px}
+.teacherAuth small{margin-top:6px}
+}

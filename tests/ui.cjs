@@ -114,6 +114,13 @@ await click('High contrast')
 await click('Home')
 await snap('Large',360,800)
 await page.locator('.statebar button').click()
+await page.getByLabel('Email',{exact:true}).fill('sample@example.invalid')
+await page.getByLabel('Password',{exact:true}).fill('SampleTest123!')
+await click('Create account')
+await page.getByRole('alert').getByText(/Go online/).waitFor()
+await page.context().setOffline(false)
+await page.route('https://*.supabase.co/**',route=>route.request().url().includes('/auth/v1/signup')?route.fulfill({json:{access_token:'dummy',token_type:'bearer',refresh_token:'dummy',expires_in:3600,expires_at:Date.now()/1000+3600,user:{id:'test',email:'sample@example.invalid'}},headers:{'access-control-allow-origin':'*'}}):route.abort())
+await click('Create account')
 
 
 
@@ -148,7 +155,7 @@ await page.getByText('Sample class',{exact:true}).first().waitFor({state:'attach
 console.log('PASS encrypted backup download and restore')
 
 await page.evaluate(async()=>{
- const db=await new Promise(resolve=>{const r=indexedDB.open('TseknaPilot',1);r.onsuccess=()=>resolve(r.result)})
+ const db=await new Promise(resolve=>{const r=indexedDB.open('KlaseKo-test',1);r.onsuccess=()=>resolve(r.result)})
  const tx=db.transaction('vault','readwrite')
  tx.objectStore('vault').put({v:2,body:'oldEncryptedData',iv:'oldIV',salt:'oldSalt'},1)
  await new Promise(resolve=>tx.oncomplete=resolve);db.close()
