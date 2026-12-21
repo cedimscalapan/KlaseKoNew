@@ -169,7 +169,7 @@ function display(f:any,v:string){return f.choices.find(a=>a[0]===v)?.[1]||opt(v)
 {#if r.attendance}<small>{t('Month','Buwan')} · P {r.attendance.present} / A {r.attendance.A} / L {r.attendance.L} / ? {r.attendance.unknown}</small>{/if}
 <div class="fields">
 {#each r.fields as f (f.key)}
-{#if id==='SF2'}<div class="marksrow" role="group" aria-label={codes[r.i]}>{#each [...f.choices,['',t('Clear','Alisin')]] as optn}<button aria-pressed={(st[f.key]||'')===optn[0]} class:marked={optn[0]&&st[f.key]===optn[0]} on:click={()=>update(f.key,optn[0])}>{optn[1]}</button>{/each}</div>
+{#if id==='SF2'}<div class="marksrow" role="group" aria-label={codes[r.i]}>{#each [...f.choices,['',t('Clear','Alisin')]] as optn}<button data-mark={optn[0]} aria-pressed={(st[f.key]||'')===optn[0]} class:marked={optn[0]&&st[f.key]===optn[0]} on:click={()=>update(f.key,optn[0])}>{optn[1]}</button>{/each}</div>
 {:else}
 <label class="screen">{f.label}
 {#if f.type==='select'}<select value={st[f.key]||''} on:change={e=>update(f.key,e.currentTarget.value)}>

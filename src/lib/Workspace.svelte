@@ -29,7 +29,7 @@ async function persist(){
  busy=true
  try{
  if(!await save(structuredClone(g)))throw Error()
- notice=t('Changes saved in this workspace.','Na-save ang pagbabago sa workspace.');dirty=false
+ notice=t('Changes saved on this device.','Na-save ang pagbabago sa device.');dirty=false
  }catch{notice=t('Save failed. Check storage and other tabs.','Hindi na-save. Tingnan ang storage at ibang tab.')}
  finally{busy=false}
 }

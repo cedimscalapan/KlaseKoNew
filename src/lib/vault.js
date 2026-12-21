@@ -7,14 +7,18 @@ async function derive(p,salt){
  return crypto.subtle.deriveKey({name:'PBKDF2',salt:bytes(salt),hash:'SHA-256',iterations:600000},k,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])
 }
 async function seal(data,key,salt){
- const iv=rand(12),raw=new TextEncoder().encode(JSON.stringify(data))
- return {v:2,salt,iv:b64(iv),body:b64(new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,raw)))}
+ const iv=rand(12),raw=new TextEncoder().encode(JSON.stringify(recovery.has(key)?{...data,_recovery:recovery.get(key)}:data))
+ return {...(recovery.has(key)?{device:true}:{}),v:2,salt,iv:b64(iv),body:b64(new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,raw)))}
 }
 async function unseal(pack,p){
  if(pack.v!==2)throw Error()
- const key=await derive(p,pack.salt)
+ const key=typeof p==="string"?await derive(p,pack.salt):p
  const data=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(pack.iv)},key,bytes(pack.body))))
  if(!Array.isArray(data.classes)||!Array.isArray(data.quizzes))throw Error()
+ if(pack.device){
+ if(typeof data._recovery!=='string'||bytes(data._recovery).length!==32)throw Error()
+ recovery.set(key,data._recovery);delete data._recovery
+ }
  return {key,data}
 }
 function openDB(){return new Promise((resolve,reject)=>{
@@ -23,14 +27,41 @@ function openDB(){return new Promise((resolve,reject)=>{
  req.onsuccess=()=>resolve(req.result)
  req.onerror=()=>reject(req.error)
 })}
-function transact(db,old,next){return new Promise((resolve,reject)=>{
+const recovery=new WeakMap()
+export async function newKey(salt,secret=b64(rand(32))){
+ const key=await derive(secret,salt)
+ recovery.set(key,secret)
+ return key
+}
+export const recoveryFile=key=>recovery.get(key)
+export function storedKey(db,salt){return new Promise((resolve,reject)=>{
+ const req=db.transaction('vault').objectStore('vault').get('key:'+salt)
+ req.onsuccess=()=>resolve(req.result)
+ req.onerror=()=>reject(req.error)
+})}
+function transact(db,old,next,deviceKey=null){return new Promise((resolve,reject)=>{
  const tx=db.transaction('vault',next===undefined?'readonly':'readwrite'), store=tx.objectStore('vault'), req=store.get(1)
  req.onsuccess=()=>{if(next!==undefined){
  if(req.result?.iv!==old?.iv)return tx.abort()
- if(next===null)store.delete(1);else store.put(next,1)
+ if(next===null){store.delete(1);store.delete('sync');store.delete('key:'+old.salt)}
+ else {if(deviceKey)store.put(deviceKey,'key:'+next.salt);store.put(next,1)}
  }}
  tx.oncomplete=()=>resolve(req.result)
  tx.onabort=()=>reject(Error('Hindi na-save. Tingnan ang storage o i-reload kung may ibang tab.'))
 })}
 
 export {openDB,transact,b64,rand,derive,seal,unseal}
+export function syncState(db,next){
+ return new Promise((resolve,reject)=>{
+ const tx=db.transaction('vault',next?'readwrite':'readonly'),store=tx.objectStore('vault')
+ const req=store.get('sync')
+ req.onsuccess=()=>{
+ if(!next)return
+ if(req.result&&(req.result.owner!==next.owner||req.result.revision!==next.expected))return tx.abort()
+ store.put(next,'sync')
+ }
+ tx.oncomplete=()=>resolve(req.result)
+ tx.onabort=()=>reject(Error('Sync state changed'))
+ })
+}
+
